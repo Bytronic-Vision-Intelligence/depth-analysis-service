@@ -3,7 +3,7 @@ import threading
 from queue import Empty, Queue
 from .topic import Topic
 from json import loads
-from logging import info, warning
+from logging import debug, info, warning
 
 def check_for_messages(topic:Topic):
     '''Checks the queue for each of the trigger topics and returns the message when any of them have received one
@@ -72,7 +72,7 @@ def subscribe_listener(ip: str, port: int, trigger_topic: str, result_queue: Que
 
     def _on_message(topic: str, payload: str) -> None:
         """Hand a received payload to the main thread."""
-        info("Request received:", topic)
+        debug("Request received on %s", topic)   # every message, on the network thread (R4.7)
         result_queue.put(payload)
 
     client.subscribe(trigger_topic, _on_message)
