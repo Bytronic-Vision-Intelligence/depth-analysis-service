@@ -1,10 +1,11 @@
 from base64 import b64decode
 from concurrent.futures import ThreadPoolExecutor
 from os import cpu_count
-from cv2 import IMREAD_UNCHANGED, imdecode, getStructuringElement, connectedComponentsWithStats, dilate, erode, MORPH_RECT, CC_STAT_AREA
-from numpy import frombuffer, uint8, float32, ndarray, where, zeros, ones, isin, arange, vstack
+from cv2 import IMREAD_UNCHANGED, imdecode, getStructuringElement, connectedComponentsWithStats, dilate, erode, subtract, MORPH_RECT, CC_STAT_AREA
+from numpy import frombuffer, uint8, uint16, float32, ndarray, where, zeros, ones, isin, arange, vstack, empty_like, iinfo
 from logging import info
-from dependencies.row_blocks import run_in_row_blocks
+from dependencies.row_blocks import filter_in_row_blocks, run_in_row_blocks
+from dependencies.label_masks import labels_where
 
 class Image():
     '''A class containing image processing functions'''
@@ -50,7 +51,6 @@ def find_spikes(image: ndarray, max_width: int = 51, min_jump: float = 5, min_ar
     valid = single_channel > 0
     if not valid.any():
         return zeros(valid.shape, bool)
-    values = single_channel.astype(float32)
     kernel = getStructuringElement(MORPH_RECT, (max_width, 1))
     # invalid pixels must neither pull the surface down nor push it up, otherwise a streak
     # with dropouts beside it looks as wide as the dropouts
@@ -59,7 +59,12 @@ def find_spikes(image: ndarray, max_width: int = 51, min_jump: float = 5, min_ar
 
     def block(top, bottom):
         # the kernel is one row tall, so each row's result depends on that row alone
-        v, x = valid[top:bottom], values[top:bottom]
+        v, x = valid[top:bottom], single_channel[top:bottom]
+        if x.dtype in (uint8, uint16) and x.max() < iinfo(x.dtype).max:
+            spikes[top:bottom] = _spike_rows_unsigned(v, x, kernel, min_jump)
+            return
+        # the float copy is made per block, in parallel, rather than for the whole frame up front
+        x = x.astype(float32)
         opened = dilate(where(v, erode(where(v, x, out_of_range), kernel), -out_of_range), kernel)
         closed = erode(where(v, dilate(where(v, x, -out_of_range), kernel), out_of_range), kernel)
         spikes[top:bottom] = v & ((x - opened > min_jump) | (closed - x > min_jump))
@@ -69,12 +74,32 @@ def find_spikes(image: ndarray, max_width: int = 51, min_jump: float = 5, min_ar
         return spikes
 
     # only patches near a spike, so isolated specks of real surface such as a rim are kept
-    count, labels, stats, _ = connectedComponentsWithStats((valid & ~spikes).astype(uint8), connectivity=8)
-    near_spike = dilate(spikes.astype(uint8), ones((search_distance, search_distance), uint8)) > 0
+    count, labels, stats, _ = connectedComponentsWithStats((valid & ~spikes).view(uint8), connectivity=8)   # 0/1 bytes, no copy
+    square = ones((search_distance, search_distance), uint8)
+    near_spike = filter_in_row_blocks(spikes.view(uint8), lambda rows: dilate(rows, square), search_distance) > 0
     small = stats[:, CC_STAT_AREA] < min_area
     small &= isin(arange(count), labels[near_spike])
     small[0] = False
-    return spikes | small[labels]
+    return spikes | labels_where(small, labels, stats)
+
+def _spike_rows_unsigned(valid: ndarray, values: ndarray, kernel: ndarray, min_jump: float) -> ndarray:
+    '''find_spikes' opening and closing test on unsigned integer rows, without a float copy
+    The same arithmetic as the float version: invalid pixels are 0 (below every valid value, as
+    -1e6 is) or the type's maximum (above every valid value, which the caller checks, as 1e6 is),
+    and min/max filters give the same values on integers as on their float copies. A difference
+    that would be negative saturates to 0, which is not above min_jump either.
+    Args:
+        valid: the rows' valid-pixel mask
+        values: the rows' values, uint8 or uint16, all below the type's maximum
+        kernel: the one-row structuring element
+        min_jump: how far a pixel must stand above or below the surface to count as a spike
+    Returns:
+        an ndarray of bools marking the spike pixels in these rows
+    '''
+    low, high = values.dtype.type(0), values.dtype.type(iinfo(values.dtype).max)
+    opened = dilate(where(valid, erode(where(valid, values, high), kernel), low), kernel)
+    closed = erode(where(valid, dilate(where(valid, values, low), kernel), high), kernel)
+    return valid & ((subtract(values, opened) > min_jump) | (subtract(closed, values) > min_jump))
 
 def remove_spikes(image: ndarray, spikes: ndarray = None) -> ndarray:
     '''sets glare spikes and dips to 0 so they are treated like any other invalid pixel
@@ -88,8 +113,13 @@ def remove_spikes(image: ndarray, spikes: ndarray = None) -> ndarray:
         spikes = find_spikes(image)
     if spikes.any():
         info(f"INFO : removed {int(spikes.sum())} spike pixels")
-    cleaned = image.copy()
-    cleaned[spikes] = 0
+    cleaned = empty_like(image)
+
+    def block(top, bottom):
+        cleaned[top:bottom] = image[top:bottom]
+        cleaned[top:bottom][spikes[top:bottom]] = 0
+
+    run_in_row_blocks(image.shape[0], block, blocks=8)
     return cleaned
 
 def extract_image(encoded_image: str) -> bytes:

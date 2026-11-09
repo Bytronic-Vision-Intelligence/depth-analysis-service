@@ -20,7 +20,8 @@ from numpy import (
 from numpy.linalg import lstsq
 import cv2
 from logging import info
-from dependencies.row_blocks import run_in_row_blocks
+from dependencies.row_blocks import filter_in_row_blocks, run_in_row_blocks
+from dependencies.label_masks import labels_where
 
 class FeatureExtraction():
     '''a simple class handler for feature extraction and image processing'''
@@ -75,7 +76,7 @@ class FeatureExtraction():
             plane = coefficients[0] * x + coefficients[1] * y + coefficients[2]
             heights[top:bottom] = where(valid[top:bottom], image[top:bottom] - plane, 0)
 
-        run_in_row_blocks(image.shape[0], block)
+        run_in_row_blocks(image.shape[0], block, blocks=8)
         return heights
 
     @staticmethod
@@ -91,16 +92,20 @@ class FeatureExtraction():
         Returns:
             an ndarray of bools marking the dropouts that belong to the subject
         '''
-        count, labels, stats, _ = cv2.connectedComponentsWithStats((~valid).astype(uint8), connectivity=8)
+        count, labels, stats, _ = cv2.connectedComponentsWithStats((~valid).view(uint8), connectivity=8)   # a bool mask read as 0/1 bytes, no copy
         h, w = valid.shape
         x, y, bw, bh = stats[:, 0], stats[:, 1], stats[:, 2], stats[:, 3]
         on_border = (x == 0) | (y == 0) | (x + bw >= w) | (y + bh >= h)
-        near_raised = cv2.dilate(raised.astype(uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))) > 0
+        ellipse = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
+        near_raised = filter_in_row_blocks(raised.view(uint8), lambda rows: cv2.dilate(rows, ellipse), 15)
         touching = zeros(count, bool)
-        touching[labels[near_raised & ~valid]] = True     # marks each label present, no sort needed
+        # only the window holding anything near the subject can mark a label
+        left, top, width, height = cv2.boundingRect(near_raised)
+        window = (slice(top, top + height), slice(left, left + width))
+        touching[labels[window][(near_raised[window] > 0) & ~valid[window]]] = True   # marks each label present
         keep = touching & ~on_border
         keep[0] = False  # label 0 is the pixels that do have a reading
-        return keep[labels]
+        return labels_where(keep, labels, stats)
 
     def _get_largest_subject(self, valid: ndarray = None):
         '''finds the largest region standing above the plate and returns its outline
@@ -117,18 +122,22 @@ class FeatureExtraction():
             return None
         if valid is not None:
             raised = raised | self._enclosed_dropouts(valid, raised)
-        subject = raised.astype(uint8)
+        subject = raised.view(uint8)   # 0/1 bytes, no copy
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (self.gap_close_px, self.gap_close_px))
         # Close only around the subject: with a margin of twice the kernel size every pixel the
         # closing can change is inside the window, and the window edge sees only zeros, so the
         # result is the same as closing the whole image.
-        rows, cols = nonzero(subject.any(axis=1))[0], nonzero(subject.any(axis=0))[0]
+        x, y, width, height = cv2.boundingRect(subject)
         margin = 2 * self.gap_close_px
-        top, bottom = max(rows[0] - margin, 0), min(rows[-1] + margin + 1, subject.shape[0])
-        left, right = max(cols[0] - margin, 0), min(cols[-1] + margin + 1, subject.shape[1])
+        top, bottom = max(y - margin, 0), min(y + height + margin, subject.shape[0])
+        left, right = max(x - margin, 0), min(x + width + margin, subject.shape[1])
         self.binary_image = zeros(subject.shape, uint8)
-        self.binary_image[top:bottom, left:right] = cv2.morphologyEx(
-            subject[top:bottom, left:right], cv2.MORPH_CLOSE, kernel
+        # an ellipse kernel runs on one core; row blocks with the kernel's full height of context
+        # either side (dilation then erosion) give the identical closing in parallel
+        self.binary_image[top:bottom, left:right] = filter_in_row_blocks(
+            subject[top:bottom, left:right],
+            lambda rows: cv2.morphologyEx(rows, cv2.MORPH_CLOSE, kernel),
+            self.gap_close_px,
         ) * 255
         contours, hierachy = cv2.findContours(
             self.binary_image,
