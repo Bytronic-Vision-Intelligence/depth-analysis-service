@@ -118,14 +118,19 @@ def decode_image_from_bytes(data: bytes) -> ndarray:
 STRIP_SEPARATOR = "|"
 _STRIP_POOL = None
 
-def decode_image_text(encoded_image: str) -> ndarray:
-    """Decode a camera packet's image: one encoded image, or strips joined by "|" that
-    are decoded side by side and stacked top to bottom."""
-    parts = str(encoded_image).split(STRIP_SEPARATOR)
+def decode_image_text(encoded_image: "str | tuple[bytes, ...]") -> ndarray:
+    """Decode a camera packet's image: one encoded image, or strips (base64 joined by "|",
+    or a tuple of raw bytes) that are decoded side by side and stacked top to bottom."""
+    if isinstance(encoded_image, (tuple, list)):
+        # camera-service publish_bytes: the strips arrive as raw bytes, no base64 to undo
+        parts, decode = list(encoded_image), decode_image_from_bytes
+    else:
+        parts = str(encoded_image).split(STRIP_SEPARATOR)
+        decode = lambda part: decode_image_from_bytes(extract_image(part))
     if len(parts) == 1:
-        return decode_image_from_bytes(extract_image(parts[0]))
+        return decode(parts[0])
     global _STRIP_POOL
     if _STRIP_POOL is None:
         _STRIP_POOL = ThreadPoolExecutor(max_workers=min(8, cpu_count() or 1), thread_name_prefix="image_strip")
-    strips = list(_STRIP_POOL.map(lambda part: decode_image_from_bytes(extract_image(part)), parts))
+    strips = list(_STRIP_POOL.map(decode, parts))
     return vstack(strips)

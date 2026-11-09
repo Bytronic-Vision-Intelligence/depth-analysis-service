@@ -1,4 +1,5 @@
 from queue import Queue
+from .image_bytes_store_class import ImageBytesStoreClass
 
 class Topic():
     '''a class to host topics and their associated information making
@@ -10,6 +11,8 @@ class Topic():
         self.is_subscribe = details["is_subscribe"]
         self.is_trigger = details["is_trigger"]
         self.queue = Queue()
+        #: camera image bytes sent on <topic>/bytes (publish_bytes), filed by message_id
+        self.image_bytes = ImageBytesStoreClass()
         self.thread = None
         self.timeout = details.get("timout", 10)
         if self.is_subscribe:
@@ -23,5 +26,10 @@ class Topic():
             self.broker["mqtt_port"], 
             self.topic, 
             self.queue,
-            None
+            None,
+            image_bytes=self.image_bytes,
         )
+
+    def attach_image(self, message):
+        """Swap a camera packet's "image": true/false for its strips' bytes; other messages pass through."""
+        return self.image_bytes.attach(message, self.topic, self.timeout)
