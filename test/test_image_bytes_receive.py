@@ -40,7 +40,7 @@ def test_raw_strips_decode_to_the_same_uint16_image_as_base64_strips():
 def test_trigger_packet_flagged_true_arrives_with_its_strips():
     topic = _topic()
     topic.image_bytes.put(BinaryImagePacketClass("uid-1", "default", _strips(DEPTH, 8)).to_bytes())
-    topic.queue.put(json.dumps({"image": True, "message_id": "uid-1"}))
+    topic.queue.put(json.dumps({"image": True, "image_id": "default", "message_id": "uid-1"}))
 
     message = check_for_messages(topic)
 
@@ -49,7 +49,7 @@ def test_trigger_packet_flagged_true_arrives_with_its_strips():
 
 def test_trigger_packet_flagged_false_is_treated_as_no_image():
     topic = _topic()
-    topic.queue.put(json.dumps({"image": False, "message_id": "uid-1"}))
+    topic.queue.put(json.dumps({"image": False, "image_id": "default", "message_id": "uid-1"}))
 
     message = check_for_messages(topic)
 
