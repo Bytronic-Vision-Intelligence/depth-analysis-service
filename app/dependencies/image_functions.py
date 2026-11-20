@@ -9,13 +9,19 @@ from dependencies.label_masks import labels_where
 
 class Image():
     '''A class containing image processing functions'''
-    def __init__(self, image:ndarray, region_of_interest:list):
-
+    def __init__(self, image:ndarray, region_of_interest:list, mm_per_count:float = 1.0):
+        '''
+        Args:
+            image: the depth image, 0 marks invalid pixels
+            region_of_interest: [left, top, right, bottom] in pixels
+            mm_per_count: mm per unit of the image's values, 1 when the image is already in mm;
+                the spike threshold is in mm so it needs this for raw LJ-S counts
+        '''
         self.region_of_interest = region_of_interest
 
         self.image = image
         self.cropped_image = self._crop_image(image,self.region_of_interest)
-        self.spike_mask = find_spikes(self.cropped_image)
+        self.spike_mask = find_spikes(self.cropped_image, value_scale=mm_per_count)
         self.cropped_image = remove_spikes(self.cropped_image, self.spike_mask)
 
     def _crop_image(self, image:ndarray, region_of_interest:list):
@@ -29,7 +35,7 @@ class Image():
         cropped_image = image[region_of_interest[1]:region_of_interest[3], region_of_interest[0]: region_of_interest[2]]
         return cropped_image
 
-def find_spikes(image: ndarray, max_width: int = 51, min_jump: float = 5, min_area: int = 200, search_distance: int = 15) -> ndarray:
+def find_spikes(image: ndarray, max_width: int = 51, min_jump: float = 5, min_area: int = 200, search_distance: int = 15, value_scale: float = 1.0) -> ndarray:
     '''finds glare spikes and dips in a depth image
     Glare from the LJ-S shows up as streaks a few pixels wide in x, running along y, that
     jump above or below the pixels either side. An opening (closing for dips) max_width
@@ -44,6 +50,8 @@ def find_spikes(image: ndarray, max_width: int = 51, min_jump: float = 5, min_ar
         min_jump: how far a pixel must stand above or below the surface to count as a spike
         min_area: patches of valid pixels smaller than this many pixels next to a spike are included
         search_distance: how close in pixels a patch must be to a spike to be included
+        value_scale: mm per unit of the image's values (1 for a depth image in mm, 0.0102 for
+            LJ-S counts), min_jump is in mm and is converted to the image's units
     Returns:
         spikes: an ndarray of bools marking the spike pixels
     '''
@@ -51,6 +59,7 @@ def find_spikes(image: ndarray, max_width: int = 51, min_jump: float = 5, min_ar
     valid = single_channel > 0
     if not valid.any():
         return zeros(valid.shape, bool)
+    min_jump = min_jump / value_scale   # in the image's own units; unchanged for value_scale 1
     kernel = getStructuringElement(MORPH_RECT, (max_width, 1))
     # invalid pixels must neither pull the surface down nor push it up, otherwise a streak
     # with dropouts beside it looks as wide as the dropouts

@@ -25,7 +25,7 @@ from dependencies.label_masks import labels_where
 
 class FeatureExtraction():
     '''a simple class handler for feature extraction and image processing'''
-    def __init__(self, pixel_pitch_mm: list, plate_tolerance_mm: float = 3.0, min_subject_height_mm: float = 5.0, gap_close_px: int = 31, depth_support_px: int = 50, max_glare_fraction: float = 0.2):
+    def __init__(self, pixel_pitch_mm: list, plate_tolerance_mm: float = 3.0, min_subject_height_mm: float = 5.0, gap_close_px: int = 31, depth_support_px: int = 50, max_glare_fraction: float = 0.2, depth_counts: dict = None):
         '''
         Args:
             pixel_pitch_mm: [x, y] size of one image pixel in mm
@@ -36,6 +36,9 @@ class FeatureExtraction():
                 stray pixels of glare cannot set it
             max_glare_fraction: frames where more than this share of the subject's readings were
                 glare are rejected
+            depth_counts: {"zero": ..., "mm_per_count": ...} when the image holds raw LJ-S counts
+                (mm = (count - zero) * mm_per_count, 0 = no reading, so a height of 0 mm or below
+                is still a valid pixel); None when the image is already in mm
         '''
         if pixel_pitch_mm is None or len(pixel_pitch_mm) != 2 or min(pixel_pitch_mm) <= 0:
             raise ValueError(f"Error : pixel pitch of {pixel_pitch_mm} is not valid, must be [x, y] in mm and above 0")
@@ -45,13 +48,18 @@ class FeatureExtraction():
         self.gap_close_px = gap_close_px
         self.depth_support_px = depth_support_px
         self.max_glare_fraction = max_glare_fraction
+        self.depth_zero = 0.0 if depth_counts is None else float(depth_counts["zero"])
+        self.mm_per_count = 1.0 if depth_counts is None else float(depth_counts["mm_per_count"])
+        if self.mm_per_count <= 0:
+            raise ValueError(f"Error : depth_counts mm_per_count of {self.mm_per_count} is not valid, must be above 0")
+        self.in_counts = depth_counts is not None
         self.height_image = None
         self.binary_image = None
 
     def _get_plate_heights(self, image: ndarray, valid: ndarray, step: int = 8) -> ndarray:
         '''fits a plane to the plate the subject sits on and returns each pixel's height above it
         Args:
-            image: an ndarray representing the depth image in mm
+            image: an ndarray representing the depth image in mm (or raw counts, see depth_counts)
             valid: an ndarray of bools marking the pixels that hold a measurement
             step: only every step-th pixel in x and y is used for the fit
         Returns:
@@ -60,6 +68,8 @@ class FeatureExtraction():
         ys, xs = nonzero(valid[::step, ::step])
         ys, xs = ys * step, xs * step
         z = image[ys, xs].astype(float64)
+        if self.in_counts:
+            z = (z - self.depth_zero) * self.mm_per_count   # only the sampled pixels are converted
         points = column_stack([xs, ys, ones_like(xs)]).astype(float64)
         # the plate is the lowest large surface, so start from the lower half and refine
         plate = z <= median(z)
@@ -71,10 +81,17 @@ class FeatureExtraction():
         heights = empty(image.shape, float32)
         x = arange(image.shape[1])[None, :]
 
+        # counts: (count - zero) * scale - plane = count * scale - (plane + zero * scale)
+        offset = self.depth_zero * self.mm_per_count
+        scale = self.mm_per_count
+
         def block(top, bottom):
             y = arange(top, bottom)[:, None]
             plane = coefficients[0] * x + coefficients[1] * y + coefficients[2]
-            heights[top:bottom] = where(valid[top:bottom], image[top:bottom] - plane, 0)
+            if self.in_counts:
+                heights[top:bottom] = where(valid[top:bottom], image[top:bottom] * scale - (plane + offset), 0)
+            else:
+                heights[top:bottom] = where(valid[top:bottom], image[top:bottom] - plane, 0)
 
         run_in_row_blocks(image.shape[0], block, blocks=8)
         return heights
@@ -154,6 +171,7 @@ class FeatureExtraction():
         '''Extracts the depth, perimeter and radius of the subject in mm
         Args:
             image: a np.ndarray representing the depth image in mm, 0 marks invalid pixels
+                (raw LJ-S counts when depth_counts was given, 0 still marks invalid pixels)
             glare_mask: the pixels already removed from the image as glare, used to reject the
                 frame when too much of the subject was glare
         Returns:
