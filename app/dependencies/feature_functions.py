@@ -16,6 +16,12 @@ from numpy import (
     zeros,
     empty,
     arange,
+    arctan2,
+    pi,
+    percentile,
+    argsort,
+    searchsorted,
+    int64,
 )
 from numpy.linalg import lstsq
 import cv2
@@ -25,7 +31,7 @@ from dependencies.label_masks import labels_where
 
 class FeatureExtraction():
     '''a simple class handler for feature extraction and image processing'''
-    def __init__(self, pixel_pitch_mm: list, plate_tolerance_mm: float = 3.0, min_subject_height_mm: float = 5.0, gap_close_px: int = 31, depth_support_px: int = 50, max_glare_fraction: float = 0.2, depth_counts: dict = None):
+    def __init__(self, pixel_pitch_mm: list, plate_tolerance_mm: float = 3.0, min_subject_height_mm: float = 5.0, gap_close_px: int = 31, depth_support_px: int = 50, max_glare_fraction: float = 0.2, depth_counts: dict = None, depth_method: dict = None):
         '''
         Args:
             pixel_pitch_mm: [x, y] size of one image pixel in mm
@@ -39,6 +45,13 @@ class FeatureExtraction():
             depth_counts: {"zero": ..., "mm_per_count": ...} when the image holds raw LJ-S counts
                 (mm = (count - zero) * mm_per_count, 0 = no reading, so a height of 0 mm or below
                 is still a valid pixel); None when the image is already in mm
+            depth_method: how depth is taken from the subject's heights. None or {"type": "top_pixels"}:
+                the height reached by depth_support_px pixels (as always). {"type": "sectors",
+                "sectors": 72, "sector_percentile": 99, "across_percentile": 95, "min_sector_px": 50}:
+                the subject is split into angular sectors around its centre, each sector's top height
+                is its sector_percentile, and depth is the across_percentile of those tops. A false
+                reading that covers only a few sectors (a reflection floating above a glossy plate)
+                then cannot set the depth, while a rim or corner seen all round still does.
         '''
         if pixel_pitch_mm is None or len(pixel_pitch_mm) != 2 or min(pixel_pitch_mm) <= 0:
             raise ValueError(f"Error : pixel pitch of {pixel_pitch_mm} is not valid, must be [x, y] in mm and above 0")
@@ -53,6 +66,7 @@ class FeatureExtraction():
         if self.mm_per_count <= 0:
             raise ValueError(f"Error : depth_counts mm_per_count of {self.mm_per_count} is not valid, must be above 0")
         self.in_counts = depth_counts is not None
+        self.depth_method = parse_depth_method(depth_method)
         self.height_image = None
         self.binary_image = None
 
@@ -123,6 +137,28 @@ class FeatureExtraction():
         keep = touching & ~on_border
         keep[0] = False  # label 0 is the pixels that do have a reading
         return labels_where(keep, labels, stats)
+
+    def _sector_depth(self, valid: ndarray) -> float:
+        '''depth_method "sectors": the across_percentile of the sectors' top heights
+        Args:
+            valid: the pixels that hold a measurement
+        Returns:
+            the depth in mm; the top_pixels depth when no sector has enough readings
+        '''
+        method = self.depth_method
+        ys, xs = nonzero((self.binary_image > 0) & valid)
+        heights = self.height_image[ys, xs]
+        sectors = method["sectors"]
+        angle = arctan2(ys - ys.mean(), xs - xs.mean())
+        sector = ((angle + pi) * (sectors / (2 * pi))).astype(int64) % sectors
+        order = argsort(sector, kind="stable")
+        bounds = searchsorted(sector[order], arange(sectors + 1))
+        tops = [percentile(heights[order[bounds[s]:bounds[s + 1]]], method["sector_percentile"])
+                for s in range(sectors) if bounds[s + 1] - bounds[s] >= method["min_sector_px"]]
+        if not tops:
+            support = min(self.depth_support_px, heights.size)
+            return float(partition(heights, -support)[-support])
+        return float(percentile(tops, method["across_percentile"]))
 
     def _get_largest_subject(self, valid: ndarray = None):
         '''finds the largest region standing above the plate and returns its outline
@@ -206,7 +242,41 @@ class FeatureExtraction():
         support = min(self.depth_support_px, subject_heights.size)
 
         details = dict()
-        details["depth"] = float(partition(subject_heights, -support)[-support])
+        if self.depth_method["type"] == "sectors":
+            details["depth"] = self._sector_depth(valid)
+        else:
+            details["depth"] = float(partition(subject_heights, -support)[-support])
         details["perimeter"] = float(cv2.arcLength(hull_mm, True))
         details["radius"] = float(radius)
         return details
+
+
+DEPTH_METHODS = ("top_pixels", "sectors")
+SECTOR_DEFAULTS = {"sectors": 72, "sector_percentile": 99.0, "across_percentile": 95.0, "min_sector_px": 50}
+
+
+def parse_depth_method(depth_method) -> dict:
+    '''image_options.depth_method: absent, a method name, or {type, ...settings}; checked at start-up
+    Returns:
+        {"type": "top_pixels"} or {"type": "sectors", **settings}
+    '''
+    if depth_method is None:
+        return {"type": "top_pixels"}
+    if isinstance(depth_method, str):
+        depth_method = {"type": depth_method}
+    if not isinstance(depth_method, dict) or depth_method.get("type") not in DEPTH_METHODS:
+        raise ValueError(f"Error : image_options.depth_method type must be one of {DEPTH_METHODS}, not {depth_method!r}")
+    if depth_method["type"] == "top_pixels":
+        return {"type": "top_pixels"}
+    unknown = set(depth_method) - set(SECTOR_DEFAULTS) - {"type"}
+    if unknown:
+        raise ValueError(f"Error : image_options.depth_method has unknown keys {sorted(unknown)}")
+    method = {"type": "sectors", **SECTOR_DEFAULTS, **{k: v for k, v in depth_method.items() if k != "type"}}
+    if not isinstance(method["sectors"], int) or method["sectors"] < 4:
+        raise ValueError("Error : image_options.depth_method.sectors must be a whole number, 4 or more")
+    for key in ("sector_percentile", "across_percentile"):
+        if not isinstance(method[key], (int, float)) or not 0 <= method[key] <= 100:
+            raise ValueError(f"Error : image_options.depth_method.{key} must be 0-100")
+    if not isinstance(method["min_sector_px"], int) or method["min_sector_px"] < 1:
+        raise ValueError("Error : image_options.depth_method.min_sector_px must be a whole number, 1 or more")
+    return method

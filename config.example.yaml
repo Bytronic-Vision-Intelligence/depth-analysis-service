@@ -47,3 +47,10 @@ image_options:
   #   mm = (count - zero) * mm_per_count (LJ-S640: dwPitchZ 1020 / 100000 = 0.0102).
   #   Readings of 0 mm or below stay valid. Absent = the values are already mm.
   # depth_counts: {zero: 32768, mm_per_count: 0.0102}
+  #
+  # depth_method: how the depth is taken from the subject's heights. Absent (or top_pixels) = the
+  #   height reached by 50 pixels, as always. sectors = split the subject into angular sectors round
+  #   its centre, take each sector's top height (its sector_percentile) and the across_percentile of
+  #   those: a reflection read above a glossy plate in a few sectors cannot set the depth. Every
+  #   stored reference must be captured with the same method.
+  # depth_method: {type: sectors, sectors: 72, sector_percentile: 99, across_percentile: 95, min_sector_px: 50}

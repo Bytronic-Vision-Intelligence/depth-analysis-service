@@ -7,6 +7,7 @@ from logging import getLogger
 
 CAMERA_FORMATS = ("legacy", "new")
 
+from dependencies.feature_functions import parse_depth_method
 class DepthAnalysisSM(StateMachine):
     ''''''
     def __init__(self, config:dict):
@@ -32,6 +33,8 @@ class DepthAnalysisSM(StateMachine):
         self.depth_counts = image_options.get("depth_counts")
         if self.depth_counts is not None and not {"zero", "mm_per_count"} <= set(self.depth_counts):
             raise ValueError("Error : image_options.depth_counts needs zero and mm_per_count")
+        # how depth is taken from the subject's heights (feature_functions.parse_depth_method)
+        self.depth_method = parse_depth_method(image_options.get("depth_method"))
         self.camera_receiver = None
         if self.camera_format == "new":
             self.camera_receiver = CameraImageReceiver(
