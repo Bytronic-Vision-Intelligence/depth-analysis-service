@@ -37,3 +37,9 @@ python -m pytest test
 - See `app/readme.md` for app-specific instructions.
 - License: see `docs/LISENCE`.
 
+
+**Depth input** (`image_options` in the service config):
+- Default: images from the original camera-service (PNG/base64 or raw-bytes strips, uint16 mm, 0 = invalid).
+- `camera_format: new`: images from camera-service-new, read from shared memory (JSON image notice) or from MQTT binary frames / chunk trails, as the camera is configured. `acknowledge: true` (default) makes this service the camera's acknowledging reader; use `false` for any additional reader. An image overwritten before or while it is copied is skipped with a warning.
+- `depth_counts: {zero: 32768, mm_per_count: 0.0102}`: the image is raw LJ-S counts (0 = no reading) instead of mm. Heights of 0 mm or below stay valid. Absent = values are mm.
+- Details: `docs/readme.md`.

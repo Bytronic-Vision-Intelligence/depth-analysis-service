@@ -32,3 +32,18 @@ image_options:
   # [x, y] size of one pixel in mm. Required. For an LJ-S head, y is the line
   # pitch divided by the camera's interpolate_y.
   pixel_pitch_mm: [0.2, 0.2]
+
+  # --- Optional: read depth images from camera-service-new -------------------------------
+  # Absent = the original camera-service input (PNG/base64 or raw-bytes strips, depth in mm).
+  # camera_format: new  reads the new camera's image topic, which carries either a JSON image
+  #   notice (publish.image_transport: shared_memory, pixels in shared memory) or a binary
+  #   frame / chunk trail (image_transport: mqtt). The camera's setting decides; nothing else
+  #   to configure here. The new camera is mono16 raw LJ-S counts, so also set depth_counts.
+  # camera_format: new
+  # acknowledge: true     # this service is the depth camera's acknowledging reader (frees the
+  #                       # shared-memory slot after copying). Set false for a second, extra reader.
+  #
+  # depth_counts: the image holds raw LJ-S counts, 0 = no reading,
+  #   mm = (count - zero) * mm_per_count (LJ-S640: dwPitchZ 1020 / 100000 = 0.0102).
+  #   Readings of 0 mm or below stay valid. Absent = the values are already mm.
+  # depth_counts: {zero: 32768, mm_per_count: 0.0102}
