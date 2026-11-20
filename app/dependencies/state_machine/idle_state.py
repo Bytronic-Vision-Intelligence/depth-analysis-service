@@ -12,9 +12,13 @@ class IdleState(State):
     def tick(self):
         '''Waits for a message to be sent from the camera before moving to the image prep state'''
         self.__mqtt_watchdog()
-        message = check_for_messages(self.my_state_machine.ui_request)
+        receiver = getattr(self.my_state_machine, "camera_receiver", None)
+        if receiver is not None:
+            message = receiver.poll()   # camera-service-new: the image is already an array
+        else:
+            message = check_for_messages(self.my_state_machine.ui_request)
         instruction = message.get("image")
-        if instruction == None: return
+        if instruction is None: return
 
         self.my_state_machine.message_id = message.get("message_id")
         self.my_state_machine.timing = CycleTiming(message.get("message_id"))

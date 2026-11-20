@@ -37,8 +37,24 @@ def check_for_messages(topic:Topic):
 
     return message
 
+def subscribe_raw_listener(ip: str, port: int, topic: str, queue: Queue):
+    """Connect to a broker and queue (topic, bytes) for every message on `topic` and `topic/+`.
+
+    camera-service-new sends images as JSON notices, binary frames, or chunk trails on
+    `topic/<n>`; the main thread tells them apart, so nothing is decoded here.
+    """
+    client = MQTTClient(MQTTConfig(host=ip, port=port))
+    client.connect()
+
+    def _on_message(message_topic: str, payload) -> None:
+        debug("Image received on %s", message_topic)
+        queue.put((message_topic, payload.encode("utf-8") if isinstance(payload, str) else bytes(payload)))
+
+    client.subscribe(topic, _on_message)
+    client.subscribe(topic.rstrip("/") + "/+", _on_message)
+
 def start_subscribe_thread(ip: str, port: int, topic: str, queue: Queue, stop_event: threading.Event,
-                           image_bytes: "ImageBytesStoreClass | None" = None) -> threading.Thread:
+                           image_bytes: "ImageBytesStoreClass | None" = None, raw: bool = False) -> threading.Thread:
     """Run `subscribe_listener` on a daemon thread.
 
     Args:
@@ -50,6 +66,10 @@ def start_subscribe_thread(ip: str, port: int, topic: str, queue: Queue, stop_ev
     Returns:
         thread: the started daemon thread.
     """
+    if raw:
+        thread = threading.Thread(target=subscribe_raw_listener, args=(ip, port, topic, queue), daemon=True)
+        thread.start()
+        return thread
     thread = threading.Thread(
         target=subscribe_listener,
         args=(ip, port, topic, queue, stop_event, image_bytes),

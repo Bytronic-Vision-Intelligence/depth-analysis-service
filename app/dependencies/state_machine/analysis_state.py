@@ -9,7 +9,7 @@ class AnalysisState(State):
         super().__init__(state_machine, state_id)
         self.image = image
         self.glare_mask = glare_mask
-        self.extractor = FeatureExtraction(state_machine.pixel_pitch_mm)
+        self.extractor = FeatureExtraction(state_machine.pixel_pitch_mm, depth_counts=getattr(state_machine, "depth_counts", None))
     def tick(self):
         ''''''
         image_details = self.extractor.get_subject_details(

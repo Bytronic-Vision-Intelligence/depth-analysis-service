@@ -4,13 +4,15 @@ from .image_bytes_store_class import ImageBytesStoreClass
 class Topic():
     '''a class to host topics and their associated information making
     it easier to control multiple topics from a list'''
-    def __init__(self,broker:dict, details:dict):
+    def __init__(self,broker:dict, details:dict, raw:bool = False):
         self.broker = broker
         self.name = details["name"]
         self.topic = details["topic"]
         self.is_subscribe = details["is_subscribe"]
         self.is_trigger = details["is_trigger"]
         self.queue = Queue()
+        #: queue (topic, bytes) of every message on the topic and its /<n> chunk topics (camera-service-new images)
+        self.raw = raw
         #: camera image bytes sent on <topic>/bytes (publish_bytes), filed by message_id
         self.image_bytes = ImageBytesStoreClass()
         self.thread = None
@@ -28,6 +30,7 @@ class Topic():
             self.queue,
             None,
             image_bytes=self.image_bytes,
+            raw=self.raw,
         )
 
     def attach_image(self, message):
