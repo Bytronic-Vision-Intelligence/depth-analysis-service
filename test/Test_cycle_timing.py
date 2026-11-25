@@ -28,7 +28,7 @@ def test_marks_without_a_timed_cycle_are_ignored(capsys):
 def test_a_cycle_with_no_plate_is_reported_as_such(capsys):
     machine = SimpleNamespace(extractor=FeatureExtraction([0.2, 0.05]), timing=CycleTiming("uid-2"))
     state = AnalysisState(machine, image="image")
-    state.extractor.get_subject_details = lambda image, glare_mask: False
+    state.extractor.get_subject_details = lambda image, glare_mask, depth_counts: False
     state._return_idle = lambda: None
     state.tick()
     line = capsys.readouterr().out

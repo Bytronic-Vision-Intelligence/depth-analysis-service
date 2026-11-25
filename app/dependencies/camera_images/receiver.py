@@ -35,8 +35,8 @@ class CameraImageReceiver:
         self.assembler = ChunkAssembler(image_topic, chunk_timeout_s, max_pending_images)
 
     def poll(self) -> dict:
-        '''Takes one queued message and returns {"image": ndarray, "message_id": ...} once it completes
-        a depth image, else {"image": None}; never raises for a bad image'''
+        '''Takes one queued message and returns {"image": ndarray, "message_id": ..., "depth_counts": ...}
+        once it completes a depth image, else {"image": None}; never raises for a bad image'''
         try:
             topic, payload = self.queue.get_nowait()
         except Empty:
@@ -56,7 +56,8 @@ class CameraImageReceiver:
             logger.warning("Ignored image %s: depth must be mono16, got %s %s",
                            header.get("message_id"), header.get("pixel_format"), image.dtype)
             return {"image": None}
-        return {"image": image, "message_id": header.get("message_id")}
+        # depth_counts: the camera's own scale for raw height counts, when it sends one
+        return {"image": image, "message_id": header.get("message_id"), "depth_counts": header.get("depth_counts")}
 
     def _image(self, topic: str, payload: bytes) -> "tuple[dict, ndarray] | None":
         if topic == self.image_topic and is_image_notice(payload):

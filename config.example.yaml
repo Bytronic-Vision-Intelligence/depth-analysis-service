@@ -38,7 +38,8 @@ image_options:
   # camera_format: new  reads the new camera's image topic, which carries either a JSON image
   #   notice (publish.image_transport: shared_memory, pixels in shared memory) or a binary
   #   frame / chunk trail (image_transport: mqtt). The camera's setting decides; nothing else
-  #   to configure here. The new camera is mono16 raw LJ-S counts, so also set depth_counts.
+  #   to configure here. The new camera sends mono16 raw counts with its own depth_counts in each
+  #   image message, so depth_counts below is only needed for a camera that does not send it.
   # camera_format: new
   # acknowledge: true     # this service is the depth camera's acknowledging reader (frees the
   #                       # shared-memory slot after copying). Set false for a second, extra reader.

@@ -83,7 +83,7 @@ def test_acknowledge_that_is_not_a_real_bool_stops_the_service_at_start_up(monke
 def test_analysis_state_passes_the_glare_mask_to_the_measurement():
     calls = {}
     state = AnalysisState(SimpleNamespace(extractor=FeatureExtraction([0.2, 0.05])), image="image", glare_mask="mask")
-    state.extractor.get_subject_details = lambda image, glare_mask: calls.update(image=image, glare_mask=glare_mask) or False
+    state.extractor.get_subject_details = lambda image, glare_mask, depth_counts: calls.update(image=image, glare_mask=glare_mask) or False
     state._return_idle = lambda: calls.update(idle=True)
     state.tick()
     assert calls == {"image": "image", "glare_mask": "mask", "idle": True}

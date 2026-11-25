@@ -18,7 +18,11 @@ The image must be mono16. `message_id` is the trigger message's id and is publis
 with `acknowledge: false`. The reader files are in `app/dependencies/camera_images/` (copied from inference-worker; only the import line of
 `chunk_assembler.py` differs).
 
-## Raw counts (`image_options.depth_counts`)
+## Raw counts (`image_options.depth_counts`, or `depth_counts` in the image message)
+A camera that sends raw counts can put its own scale in each image message (`depth_counts: {zero, mm_per_count}`, camera-service-new
+response.schema.json). That scale is used for that image; the configured one is the fallback for cameras that do not send it, and a
+warning is logged when both are present and differ. An image whose scale is malformed is skipped with a warning.
+
 `mm = (count - zero) * mm_per_count`, 0 = no reading (LJ-S640: zero 32768, mm_per_count 0.0102). The image stays uint16: 0 still means
 invalid everywhere, so readings at or below 0 mm are kept, the uint16 spike fast path still applies, and only the sampled plate pixels
 and the final height computation are converted to mm (spike threshold and plate tolerance stay in mm). With `camera_format: new`
@@ -41,3 +45,9 @@ roughly 35 ms per frame more.
 References must be captured with the same `depth_method` that searches them: switching method changes stored depths, so a site that
 switches must recapture its references.
 
+
+## Output
+`{depth, perimeter, radius, depth_method, message_id}` on `send_depth_analysis`. `depth_method` names how `depth` was taken
+(`top_pixels` or `sectors`). Stored with each reference (a `depth_method` column in database-service) and searched with
+`{exact: true}`, it stops a search from comparing a depth with a reference measured the other way. Consumers that do not know
+the key ignore it.

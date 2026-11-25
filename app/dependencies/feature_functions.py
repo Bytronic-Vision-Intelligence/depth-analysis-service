@@ -61,13 +61,18 @@ class FeatureExtraction():
         self.gap_close_px = gap_close_px
         self.depth_support_px = depth_support_px
         self.max_glare_fraction = max_glare_fraction
-        depth_counts = parse_depth_counts(depth_counts)
-        self.depth_zero = 0.0 if depth_counts is None else depth_counts["zero"]
-        self.mm_per_count = 1.0 if depth_counts is None else depth_counts["mm_per_count"]
-        self.in_counts = depth_counts is not None
+        #: the configured scale; an image that carries its own (get_subject_details) is measured with that
+        self.configured_depth_counts = parse_depth_counts(depth_counts)
+        self._use_depth_counts(self.configured_depth_counts)
         self.depth_method = parse_depth_method(depth_method)
         self.height_image = None
         self.binary_image = None
+
+    def _use_depth_counts(self, depth_counts: dict = None) -> None:
+        '''sets the scale the next measurement converts with; None means the image is in mm'''
+        self.depth_zero = 0.0 if depth_counts is None else depth_counts["zero"]
+        self.mm_per_count = 1.0 if depth_counts is None else depth_counts["mm_per_count"]
+        self.in_counts = depth_counts is not None
 
     def _get_plate_heights(self, image: ndarray, valid: ndarray, step: int = 8) -> ndarray:
         '''fits a plane to the plate the subject sits on and returns each pixel's height above it
@@ -206,16 +211,19 @@ class FeatureExtraction():
         # the hull ignores bites taken out of the outline by dropouts along the rim
         return cv2.convexHull(max(contours, key=cv2.contourArea))
 
-    def get_subject_details(self, image: ndarray, glare_mask: ndarray = None) -> dict:
+    def get_subject_details(self, image: ndarray, glare_mask: ndarray = None, depth_counts: dict = None) -> dict:
         '''Extracts the depth, perimeter and radius of the subject in mm
         Args:
             image: a np.ndarray representing the depth image in mm, 0 marks invalid pixels
                 (raw LJ-S counts when depth_counts was given, 0 still marks invalid pixels)
             glare_mask: the pixels already removed from the image as glare, used to reject the
                 frame when too much of the subject was glare
+            depth_counts: the scale this image came with (already checked by parse_depth_counts);
+                None uses the configured one
         Returns:
             details: a dictionary containing details of the subject, or False if there is no
                 subject or the frame is rejected for glare'''
+        self._use_depth_counts(depth_counts if depth_counts is not None else self.configured_depth_counts)
         single_channel = image if image.ndim == 2 else image[:, :, 0]
         valid = single_channel > 0
         if not valid.any():
@@ -251,6 +259,8 @@ class FeatureExtraction():
             details["depth"] = float(partition(subject_heights, -support)[-support])
         details["perimeter"] = float(cv2.arcLength(hull_mm, True))
         details["radius"] = float(radius)
+        # stored with a reference, so a search only compares depths measured the same way
+        details["depth_method"] = self.depth_method["type"]
         return details
 
 

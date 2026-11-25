@@ -1,6 +1,7 @@
 from .base_functions.state import State
 from .analysis_state import AnalysisState
 from dependencies.image_functions import Image, decode_image_text
+from dependencies.feature_functions import parse_depth_counts
 from dependencies.cycle_timing import mark, report
 from logging import info, warning
 from numpy import ndarray
@@ -23,7 +24,11 @@ class ImagePrepState(State):
             info("Info : image is a single value, nothing to analyse")
             return
 
-        depth_counts = getattr(self.my_state_machine, "depth_counts", None)
+        depth_counts = self._depth_counts()
+        if depth_counts is False:
+            report(self.my_state_machine, "bad depth_counts")
+            self._return_idle()
+            return
         if getattr(self.my_state_machine, "camera_format", "legacy") == "new":
             self._check_region(image_decoded)   # the new camera's frame size is set in its own config
         image_object = Image(
@@ -38,8 +43,25 @@ class ImagePrepState(State):
             depth_image = depth_image[:,:,0]
 
         self.my_state_machine.change_state(
-            AnalysisState(self.my_state_machine, depth_image, image_object.spike_mask)
+            AnalysisState(self.my_state_machine, depth_image, image_object.spike_mask, depth_counts)
         )
+
+    def _depth_counts(self):
+        '''the scale for this image: the camera's own when the message carries one, else the
+        configured one (None = the image is in mm); False when the message's scale is unusable'''
+        sent = self.message.get("depth_counts")
+        configured = getattr(self.my_state_machine, "depth_counts", None)
+        if sent is None:
+            return configured
+        try:
+            sent = parse_depth_counts(sent)
+        except ValueError as error:
+            warning("Image %s skipped: %s", self.message.get("message_id"), error)
+            return False
+        if configured is not None and configured != sent:
+            warning("Image %s carries depth_counts %s; using it instead of the configured %s",
+                    self.message.get("message_id"), sent, configured)
+        return sent
 
     def _check_region(self, image):
         '''camera_format new only: warns when the image is smaller than the region of interest,
