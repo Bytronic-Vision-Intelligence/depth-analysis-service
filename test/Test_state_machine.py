@@ -2,6 +2,7 @@ from types import SimpleNamespace
 import pytest
 from dependencies.state_machine import depth_analysis_sm
 from dependencies.state_machine.analysis_state import AnalysisState
+from dependencies.feature_functions import FeatureExtraction
 
 
 class FakeMQTTClient:
@@ -40,14 +41,48 @@ def test_state_machine_requires_pixel_pitch(monkeypatch):
         depth_analysis_sm.DepthAnalysisSM(make_config({"region_of_interest": [0, 0, 10, 10]}))
 
 
-def test_analysis_state_measures_with_the_configured_pitch():
-    state = AnalysisState(SimpleNamespace(pixel_pitch_mm=[0.2, 0.05]), image=None)
+def test_state_machine_builds_the_measurement_once_with_the_configured_pitch(monkeypatch):
+    monkeypatch.setattr(depth_analysis_sm, "MQTTClient", FakeMQTTClient)
+    state_machine = depth_analysis_sm.DepthAnalysisSM(make_config(
+        {"region_of_interest": [0, 0, 10, 10], "pixel_pitch_mm": [0.2, 0.05]}
+    ))
+
+    state = AnalysisState(state_machine, image=None)
+
+    assert state.extractor is state_machine.extractor
     assert state.extractor.pixel_pitch_mm.tolist() == pytest.approx([0.2, 0.05])
+
+
+@pytest.mark.parametrize("depth_counts", [
+    {"zero": 32768},                                   # a key missing
+    {"zero": 32768, "mm_per_count": "0.0102"},        # quoted, so text
+    {"zero": 32768, "mm_per_count": 0},               # not above 0
+    {"zero": 32768, "mm_per_count": 0.01, "unit": 1}, # an unknown key
+    [32768, 0.0102],                                   # not a mapping
+])
+def test_bad_depth_counts_stop_the_service_at_start_up(monkeypatch, depth_counts):
+    monkeypatch.setattr(depth_analysis_sm, "MQTTClient", FakeMQTTClient)
+
+    with pytest.raises(ValueError, match="depth_counts"):
+        depth_analysis_sm.DepthAnalysisSM(make_config(
+            {"region_of_interest": [0, 0, 10, 10], "pixel_pitch_mm": [0.2, 0.05], "depth_counts": depth_counts}
+        ))
+
+
+@pytest.mark.parametrize("acknowledge", ["false", "true", 0, 1, None])
+def test_acknowledge_that_is_not_a_real_bool_stops_the_service_at_start_up(monkeypatch, acknowledge):
+    monkeypatch.setattr(depth_analysis_sm, "MQTTClient", FakeMQTTClient)
+
+    with pytest.raises(ValueError, match="acknowledge"):
+        depth_analysis_sm.DepthAnalysisSM(make_config(
+            {"region_of_interest": [0, 0, 10, 10], "pixel_pitch_mm": [0.2, 0.05],
+             "camera_format": "new", "acknowledge": acknowledge}
+        ))
 
 
 def test_analysis_state_passes_the_glare_mask_to_the_measurement():
     calls = {}
-    state = AnalysisState(SimpleNamespace(pixel_pitch_mm=[0.2, 0.05]), image="image", glare_mask="mask")
+    state = AnalysisState(SimpleNamespace(extractor=FeatureExtraction([0.2, 0.05])), image="image", glare_mask="mask")
     state.extractor.get_subject_details = lambda image, glare_mask: calls.update(image=image, glare_mask=glare_mask) or False
     state._return_idle = lambda: calls.update(idle=True)
     state.tick()

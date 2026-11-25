@@ -3,11 +3,14 @@ from dependencies.mqtt.mqtt_functions import MQTTClient, MQTTConfig
 from dependencies.mqtt.topic import Topic
 from .idle_state import IdleState
 from dependencies.camera_images.receiver import CameraImageReceiver
+from dependencies.feature_functions import FeatureExtraction, parse_depth_counts, parse_depth_method
 from logging import getLogger
+
+logger = getLogger(__name__)
 
 CAMERA_FORMATS = ("legacy", "new")
 
-from dependencies.feature_functions import parse_depth_method
+
 class DepthAnalysisSM(StateMachine):
     ''''''
     def __init__(self, config:dict):
@@ -30,21 +33,30 @@ class DepthAnalysisSM(StateMachine):
         if self.pixel_pitch_mm is None:
             raise ValueError("Error : image_options.pixel_pitch_mm must be set in the config as [x, y] in mm")
         # raw LJ-S counts: mm = (count - zero) * mm_per_count, 0 = no reading; None when images are in mm
-        self.depth_counts = image_options.get("depth_counts")
-        if self.depth_counts is not None and not {"zero", "mm_per_count"} <= set(self.depth_counts):
-            raise ValueError("Error : image_options.depth_counts needs zero and mm_per_count")
+        self.depth_counts = parse_depth_counts(image_options.get("depth_counts"))
         # how depth is taken from the subject's heights (feature_functions.parse_depth_method)
         self.depth_method = parse_depth_method(image_options.get("depth_method"))
+        # built once, so every measurement setting is checked here at start-up
+        self.extractor = FeatureExtraction(self.pixel_pitch_mm, depth_counts=self.depth_counts, depth_method=self.depth_method)
         self.camera_receiver = None
         if self.camera_format == "new":
             self.camera_receiver = CameraImageReceiver(
                 self.ui_request.queue, self.ui_request.topic,
-                acknowledge=bool(image_options.get("acknowledge", True)),
+                acknowledge=self.__read_acknowledge(image_options),
             )
-            getLogger(__name__).info("Reading depth images from camera-service-new on %s", self.ui_request.topic)
+            logger.info("Reading depth images from camera-service-new on %s", self.ui_request.topic)
         # message_id of the instruction the depth image was captured for, passed on with the result
         self.message_id = None
         self.state = IdleState(self)
+
+    @staticmethod
+    def __read_acknowledge(image_options: dict) -> bool:
+        '''image_options.acknowledge: a real true/false, default true. A quoted "false" would read as
+        true and this service would free the camera's slots before the other reader had them'''
+        acknowledge = image_options.get("acknowledge", True)
+        if not isinstance(acknowledge, bool):
+            raise ValueError(f"Error : image_options.acknowledge must be true or false (unquoted), not {acknowledge!r}")
+        return acknowledge
 
     @staticmethod
     def __create_topic_listners(config:dict, raw_image_topic:str = None):

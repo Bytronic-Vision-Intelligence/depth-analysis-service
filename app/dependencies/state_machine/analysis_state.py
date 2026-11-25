@@ -1,6 +1,5 @@
 from .base_functions.state import State
 from .publish_state import PublishState
-from dependencies.feature_functions import FeatureExtraction
 from dependencies.cycle_timing import mark, report
 
 class AnalysisState(State):
@@ -9,8 +8,8 @@ class AnalysisState(State):
         super().__init__(state_machine, state_id)
         self.image = image
         self.glare_mask = glare_mask
-        self.extractor = FeatureExtraction(state_machine.pixel_pitch_mm, depth_counts=getattr(state_machine, "depth_counts", None),
-                                           depth_method=getattr(state_machine, "depth_method", None))
+        # built once by the state machine at start-up, from the checked config
+        self.extractor = state_machine.extractor
     def tick(self):
         ''''''
         image_details = self.extractor.get_subject_details(

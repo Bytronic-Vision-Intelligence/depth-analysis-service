@@ -24,7 +24,8 @@ class ImagePrepState(State):
             return
 
         depth_counts = getattr(self.my_state_machine, "depth_counts", None)
-        self._check_region(image_decoded)
+        if getattr(self.my_state_machine, "camera_format", "legacy") == "new":
+            self._check_region(image_decoded)   # the new camera's frame size is set in its own config
         image_object = Image(
             image_decoded,
             self.my_state_machine.region_of_interest,
@@ -41,7 +42,8 @@ class ImagePrepState(State):
         )
 
     def _check_region(self, image):
-        '''warns when the image is smaller than the region of interest, which would silently crop less'''
+        '''camera_format new only: warns when the image is smaller than the region of interest,
+        which would silently crop less'''
         left, top, right, bottom = self.my_state_machine.region_of_interest
         if image.shape[0] < bottom or image.shape[1] < right:
             warning("Region of interest %s is outside the %dx%d image", [left, top, right, bottom], image.shape[1], image.shape[0])

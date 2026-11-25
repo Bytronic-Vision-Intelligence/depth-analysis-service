@@ -21,17 +21,23 @@ with `acknowledge: false`. The reader files are in `app/dependencies/camera_imag
 ## Raw counts (`image_options.depth_counts`)
 `mm = (count - zero) * mm_per_count`, 0 = no reading (LJ-S640: zero 32768, mm_per_count 0.0102). The image stays uint16: 0 still means
 invalid everywhere, so readings at or below 0 mm are kept, the uint16 spike fast path still applies, and only the sampled plate pixels
-and the final height computation are converted to mm (spike threshold and plate tolerance stay in mm). Check that
-`region_of_interest` lies within the frame (2100 x 2100 for Churchill); a warning is logged when it does not.
+and the final height computation are converted to mm (spike threshold and plate tolerance stay in mm). With `camera_format: new`
+the service checks that `region_of_interest` lies within each frame and logs a warning when it does not (the frame size is set in the
+camera's config, so a change there would otherwise silently crop less). All three keys are checked at start-up: `depth_counts` must
+have exactly `zero` and `mm_per_count` as numbers, `acknowledge` must be an unquoted `true` or `false`.
 
 ## Depth method (`image_options.depth_method`)
-`top_pixels` (default): depth is the height reached by `depth_support_px` (50) subject pixels. On glossy plates the LJ-S can read a
-small patch well above the surface on some scans (Churchill, 2026-11-20: a ~2 x 6 mm patch 12-25 mm above a green plate, on alternate
-scans, inside the slope where other scans had no reading), and 50 such pixels set the depth: 27.8 / 45.7 / 51.4 mm for one unmoved plate.
+`top_pixels` (default): depth is the height reached by `depth_support_px` (50) subject pixels. On glossy subjects a laser profiler
+can read a small patch well above the surface on some scans (typically inside a slope where other scans have no reading), and 50 such
+pixels are enough to set the depth, so one unmoved subject can measure differently from scan to scan.
 
 `sectors`: the subject's valid pixels are split into `sectors` (72) angular sectors round their centroid; each sector's top height is its
 `sector_percentile` (99) and the depth is the `across_percentile` (95) of those tops (sectors with fewer than `min_sector_px` readings are
-skipped). A reading that covers a few sectors cannot move it; a rim or corners seen all round still set it. Measured on the Churchill frames
-and the 47 stored plates: the green plate 22.4 mm on every scan, the false 104.6 / 55.0 mm references 25.2 / 22.6 mm, sparse dark plates
-that top_pixels under-read (9.5 / 13.3 mm) 25.6 / 24.5 mm; triangular plates read 2-6 mm lower than top_pixels. About 35 ms per frame more.
+skipped). A reading that covers a few sectors cannot move it; a rim or corners seen all round still set it. The sectors use the closed
+subject mask, not its convex hull, so floor pixels inside the hull's concave parts do not pull the tops down on sparse dark subjects.
+Shapes whose top is reached in only a few directions (triangles, for example) read a few mm lower than with `top_pixels`. It costs
+roughly 35 ms per frame more.
+
+References must be captured with the same `depth_method` that searches them: switching method changes stored depths, so a site that
+switches must recapture its references.
 

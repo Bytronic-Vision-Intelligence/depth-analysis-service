@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 from dependencies.cycle_timing import CycleTiming, mark, report
 from dependencies.state_machine.analysis_state import AnalysisState
+from dependencies.feature_functions import FeatureExtraction
 
 
 def test_a_cycle_reports_each_step_and_the_total_in_one_line(capsys):
@@ -25,7 +26,7 @@ def test_marks_without_a_timed_cycle_are_ignored(capsys):
 
 
 def test_a_cycle_with_no_plate_is_reported_as_such(capsys):
-    machine = SimpleNamespace(pixel_pitch_mm=[0.2, 0.05], timing=CycleTiming("uid-2"))
+    machine = SimpleNamespace(extractor=FeatureExtraction([0.2, 0.05]), timing=CycleTiming("uid-2"))
     state = AnalysisState(machine, image="image")
     state.extractor.get_subject_details = lambda image, glare_mask: False
     state._return_idle = lambda: None

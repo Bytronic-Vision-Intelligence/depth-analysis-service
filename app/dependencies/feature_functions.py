@@ -61,10 +61,9 @@ class FeatureExtraction():
         self.gap_close_px = gap_close_px
         self.depth_support_px = depth_support_px
         self.max_glare_fraction = max_glare_fraction
-        self.depth_zero = 0.0 if depth_counts is None else float(depth_counts["zero"])
-        self.mm_per_count = 1.0 if depth_counts is None else float(depth_counts["mm_per_count"])
-        if self.mm_per_count <= 0:
-            raise ValueError(f"Error : depth_counts mm_per_count of {self.mm_per_count} is not valid, must be above 0")
+        depth_counts = parse_depth_counts(depth_counts)
+        self.depth_zero = 0.0 if depth_counts is None else depth_counts["zero"]
+        self.mm_per_count = 1.0 if depth_counts is None else depth_counts["mm_per_count"]
         self.in_counts = depth_counts is not None
         self.depth_method = parse_depth_method(depth_method)
         self.height_image = None
@@ -146,6 +145,10 @@ class FeatureExtraction():
             the depth in mm; the top_pixels depth when no sector has enough readings
         '''
         method = self.depth_method
+        # Deliberately the closed subject mask (raised pixels plus the dropouts enclosed against them),
+        # not the hull fill that top_pixels uses: the hull also takes in floor pixels in the concave
+        # parts of the outline, and on a sparse dark plate those pull each sector's top height down.
+        # This is the pixel set the method was validated with; changing it changes stored depths.
         ys, xs = nonzero((self.binary_image > 0) & valid)
         heights = self.height_image[ys, xs]
         sectors = method["sectors"]
@@ -249,6 +252,27 @@ class FeatureExtraction():
         details["perimeter"] = float(cv2.arcLength(hull_mm, True))
         details["radius"] = float(radius)
         return details
+
+
+DEPTH_COUNTS_KEYS = ("zero", "mm_per_count")
+
+
+def parse_depth_counts(depth_counts) -> dict:
+    '''image_options.depth_counts: absent (images in mm) or {zero, mm_per_count}; checked at start-up
+    Returns:
+        None, or {"zero": float, "mm_per_count": float}
+    '''
+    if depth_counts is None:
+        return None
+    if not isinstance(depth_counts, dict) or set(depth_counts) != set(DEPTH_COUNTS_KEYS):
+        raise ValueError(f"Error : image_options.depth_counts must have exactly the keys {DEPTH_COUNTS_KEYS}, not {depth_counts!r}")
+    for key in DEPTH_COUNTS_KEYS:
+        value = depth_counts[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"Error : image_options.depth_counts.{key} must be a number, not {value!r}")
+    if depth_counts["mm_per_count"] <= 0:
+        raise ValueError(f"Error : image_options.depth_counts.mm_per_count must be above 0, not {depth_counts['mm_per_count']!r}")
+    return {key: float(depth_counts[key]) for key in DEPTH_COUNTS_KEYS}
 
 
 DEPTH_METHODS = ("top_pixels", "sectors")

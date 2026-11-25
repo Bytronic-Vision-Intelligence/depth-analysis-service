@@ -16,6 +16,8 @@ from dependencies.feature_functions import FeatureExtraction
 from dependencies.image_functions import Image
 from dependencies.state_machine import depth_analysis_sm
 from dependencies.state_machine.idle_state import IdleState
+from types import SimpleNamespace
+from dependencies.state_machine.image_prep import ImagePrepState
 
 COUNTS = {"zero": 32768, "mm_per_count": 0.0102}
 PITCH = [0.5, 0.25]
@@ -279,3 +281,23 @@ def test_unknown_camera_format_is_rejected(monkeypatch):
     with pytest.raises(ValueError):
         depth_analysis_sm.DepthAnalysisSM(config({"region_of_interest": [0, 0, 1, 1], "pixel_pitch_mm": [1, 1],
                                                   "camera_format": "newest"}))
+
+
+def run_image_prep(camera_format):
+    '''one ImagePrepState tick on a 40 x 30 image with a region of interest larger than the image'''
+    machine = SimpleNamespace(camera_format=camera_format, region_of_interest=[0, 0, 80, 60], depth_counts=None,
+                              extractor=None, change_state=lambda state: None)
+    image = np.arange(40 * 30, dtype=np.uint16).reshape(30, 40) + 1
+    ImagePrepState(machine, {"image": image}).tick()
+
+
+def test_region_outside_the_image_is_not_checked_for_the_legacy_camera(caplog):
+    run_image_prep("legacy")
+
+    assert "Region of interest" not in caplog.text
+
+
+def test_region_outside_the_image_is_warned_about_for_the_new_camera(caplog):
+    run_image_prep("new")
+
+    assert "Region of interest" in caplog.text
