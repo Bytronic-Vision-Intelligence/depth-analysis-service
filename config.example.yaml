@@ -55,3 +55,7 @@ image_options:
   #   those: a reflection read above a glossy plate in a few sectors cannot set the depth. Every
   #   stored reference must be captured with the same method.
   # depth_method: {type: sectors, sectors: 72, sector_percentile: 99, across_percentile: 95, min_sector_px: 50}
+  #
+  # depth_profile: also publish depth_profile, the subject's median height in rings ring_mm wide round its
+  #   centre, as JSON text (docs/readme.md). Absent / false = not published, as always. true = defaults.
+  # depth_profile: {ring_mm: 2.0, min_ring_px: 30}

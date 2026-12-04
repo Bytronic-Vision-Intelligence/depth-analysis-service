@@ -37,7 +37,8 @@ class DepthAnalysisSM(StateMachine):
         # how depth is taken from the subject's heights (feature_functions.parse_depth_method)
         self.depth_method = parse_depth_method(image_options.get("depth_method"))
         # built once, so every measurement setting is checked here at start-up
-        self.extractor = FeatureExtraction(self.pixel_pitch_mm, depth_counts=self.depth_counts, depth_method=self.depth_method)
+        self.extractor = FeatureExtraction(self.pixel_pitch_mm, depth_counts=self.depth_counts, depth_method=self.depth_method,
+                                           depth_profile=image_options.get("depth_profile"))
         self.camera_receiver = None
         if self.camera_format == "new":
             self.camera_receiver = CameraImageReceiver(

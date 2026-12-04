@@ -45,9 +45,21 @@ roughly 35 ms per frame more.
 References must be captured with the same `depth_method` that searches them: switching method changes stored depths, so a site that
 switches must recapture its references.
 
+## Depth profile (`image_options.depth_profile`)
+Absent or `false` (default): no profile, the output is unchanged. `true` or `{ring_mm: 2.0, min_ring_px: 30}`: the output also
+carries `depth_profile`, the subject's median height above the plate in rings `ring_mm` wide round the subject's centroid, from the
+centre outwards, as JSON text (for example `"[22.41, 22.38, null, ...]"`, mm to 3 decimals; `null` for a ring with fewer than
+`min_ring_px` readings). It is text so database-service can store it in a TEXT column and compare it (database-service
+`profile_match`). Two parts of near-equal height and outline can differ in the shape of their well and rim; at Churchill
+(trial of 2026-12-02) WH VPOB and APR AB6 differ by about 1.15 mm RMS in profile while repeat scans of one part, moved, differ
+by 0.12-0.25 mm. Costs a few ms per frame.
+
+This adds a key to the output message: consumers that do not know it ignore it. References need a profile to be compared,
+so a site that turns it on must also add profiles to its stored references (recapture, or compute them from stored depth images).
+
 
 ## Output
-`{depth, perimeter, radius, depth_method, message_id}` on `send_depth_analysis`. `depth_method` names how `depth` was taken
+`{depth, perimeter, radius, depth_method, message_id}` on `send_depth_analysis`, plus `depth_profile` when it is turned on. `depth_method` names how `depth` was taken
 (`top_pixels` or `sectors`). Stored with each reference (a `depth_method` column in database-service) and searched with
 `{exact: true}`, it stops a search from comparing a depth with a reference measured the other way. Consumers that do not know
 the key ignore it.

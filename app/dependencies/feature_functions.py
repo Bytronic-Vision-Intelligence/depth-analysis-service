@@ -22,7 +22,10 @@ from numpy import (
     argsort,
     searchsorted,
     int64,
+    hypot,
+    floor,
 )
+from json import dumps
 from numpy.linalg import lstsq
 import cv2
 from logging import info
@@ -31,7 +34,7 @@ from dependencies.label_masks import labels_where
 
 class FeatureExtraction():
     '''a simple class handler for feature extraction and image processing'''
-    def __init__(self, pixel_pitch_mm: list, plate_tolerance_mm: float = 3.0, min_subject_height_mm: float = 5.0, gap_close_px: int = 31, depth_support_px: int = 50, max_glare_fraction: float = 0.2, depth_counts: dict = None, depth_method: dict = None):
+    def __init__(self, pixel_pitch_mm: list, plate_tolerance_mm: float = 3.0, min_subject_height_mm: float = 5.0, gap_close_px: int = 31, depth_support_px: int = 50, max_glare_fraction: float = 0.2, depth_counts: dict = None, depth_method: dict = None, depth_profile: dict = None):
         '''
         Args:
             pixel_pitch_mm: [x, y] size of one image pixel in mm
@@ -52,6 +55,9 @@ class FeatureExtraction():
                 is its sector_percentile, and depth is the across_percentile of those tops. A false
                 reading that covers only a few sectors (a reflection floating above a glossy plate)
                 then cannot set the depth, while a rim or corner seen all round still does.
+            depth_profile: None (as always) or {"ring_mm": 2.0, "min_ring_px": 30}: also return
+                "depth_profile", the subject's median height in rings ring_mm wide round its centre,
+                as JSON text (see radial_profile)
         '''
         if pixel_pitch_mm is None or len(pixel_pitch_mm) != 2 or min(pixel_pitch_mm) <= 0:
             raise ValueError(f"Error : pixel pitch of {pixel_pitch_mm} is not valid, must be [x, y] in mm and above 0")
@@ -65,6 +71,7 @@ class FeatureExtraction():
         self.configured_depth_counts = parse_depth_counts(depth_counts)
         self._use_depth_counts(self.configured_depth_counts)
         self.depth_method = parse_depth_method(depth_method)
+        self.depth_profile = parse_depth_profile(depth_profile)
         self.height_image = None
         self.binary_image = None
 
@@ -261,7 +268,37 @@ class FeatureExtraction():
         details["radius"] = float(radius)
         # stored with a reference, so a search only compares depths measured the same way
         details["depth_method"] = self.depth_method["type"]
+        if self.depth_profile is not None:
+            details["depth_profile"] = dumps(self.radial_profile(valid))
         return details
+
+    def radial_profile(self, valid: ndarray) -> list:
+        '''the subject's median height above the plate in rings round its centroid, in mm
+        Two parts of near-equal height and outline differ in the shape of their well and rim; the
+        profile keeps that shape so database-service can compare it (its profile_match).
+        Args:
+            valid: the pixels that have a reading
+        Returns:
+            one entry per ring_mm ring from the centre outwards, rounded to PROFILE_DECIMALS; None for a
+            ring with fewer than min_ring_px readings'''
+        settings = self.depth_profile
+        subject = self.binary_image > 0
+        ys, xs = nonzero(subject)
+        centre_y, centre_x = ys.mean(), xs.mean()
+        ys, xs = nonzero(subject & valid)
+        distance_mm = hypot((ys - centre_y) * self.pixel_pitch_mm[1], (xs - centre_x) * self.pixel_pitch_mm[0])
+        rings = floor(distance_mm / settings["ring_mm"]).astype(int64)
+        heights = self.height_image[ys, xs]
+        order = argsort(rings, kind="stable")
+        rings, heights = rings[order], heights[order]
+        starts = searchsorted(rings, arange(rings.max() + 2))
+        profile = []
+        for start, end in zip(starts[:-1], starts[1:]):
+            if end - start < settings["min_ring_px"]:
+                profile.append(None)
+            else:
+                profile.append(round(float(median(heights[start:end])), PROFILE_DECIMALS))
+        return profile
 
 
 DEPTH_COUNTS_KEYS = ("zero", "mm_per_count")
@@ -287,6 +324,29 @@ def parse_depth_counts(depth_counts) -> dict:
 
 DEPTH_METHODS = ("top_pixels", "sectors")
 SECTOR_DEFAULTS = {"sectors": 72, "sector_percentile": 99.0, "across_percentile": 95.0, "min_sector_px": 50}
+PROFILE_DEFAULTS = {"ring_mm": 2.0, "min_ring_px": 30}
+PROFILE_DECIMALS = 3      # 1 um, well below the LJ-S640 pixel noise (~0.02 mm)
+
+
+def parse_depth_profile(depth_profile) -> dict:
+    '''image_options.depth_profile: absent/False = no profile (as always), True or {ring_mm, min_ring_px}
+    Returns:
+        None, or the settings with defaults filled in'''
+    if depth_profile is None or depth_profile is False:
+        return None
+    if depth_profile is True:
+        depth_profile = {}
+    if not isinstance(depth_profile, dict):
+        raise ValueError(f"Error : image_options.depth_profile must be true or {{ring_mm, min_ring_px}}, not {depth_profile!r}")
+    unknown = set(depth_profile) - set(PROFILE_DEFAULTS)
+    if unknown:
+        raise ValueError(f"Error : image_options.depth_profile has unknown keys {sorted(unknown)}")
+    settings = {**PROFILE_DEFAULTS, **depth_profile}
+    if not isinstance(settings["ring_mm"], (int, float)) or isinstance(settings["ring_mm"], bool) or settings["ring_mm"] <= 0:
+        raise ValueError("Error : image_options.depth_profile.ring_mm must be a number above 0")
+    if not isinstance(settings["min_ring_px"], int) or isinstance(settings["min_ring_px"], bool) or settings["min_ring_px"] < 1:
+        raise ValueError("Error : image_options.depth_profile.min_ring_px must be a whole number, 1 or more")
+    return settings
 
 
 def parse_depth_method(depth_method) -> dict:
