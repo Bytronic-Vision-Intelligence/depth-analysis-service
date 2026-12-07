@@ -28,13 +28,13 @@ from numpy import (
 from json import dumps
 from numpy.linalg import lstsq
 import cv2
-from logging import info
+from logging import error, info
 from dependencies.row_blocks import filter_in_row_blocks, run_in_row_blocks
 from dependencies.label_masks import labels_where
 
 class FeatureExtraction():
     '''a simple class handler for feature extraction and image processing'''
-    def __init__(self, pixel_pitch_mm: list, plate_tolerance_mm: float = 3.0, min_subject_height_mm: float = 5.0, gap_close_px: int = 31, depth_support_px: int = 50, max_glare_fraction: float = 0.2, depth_counts: dict = None, depth_method: dict = None, depth_profile: dict = None):
+    def __init__(self, pixel_pitch_mm: list, plate_tolerance_mm: float = 3.0, min_subject_height_mm: float = 5.0, gap_close_px: int = 31, depth_support_px: int = 50, max_glare_fraction: float = 0.2, depth_counts: dict = None, depth_method: dict = None, depth_profile: dict = None, floor_calibration: dict = None):
         '''
         Args:
             pixel_pitch_mm: [x, y] size of one image pixel in mm
@@ -58,6 +58,10 @@ class FeatureExtraction():
             depth_profile: None (as always) or {"ring_mm": 2.0, "min_ring_px": 30}: also return
                 "depth_profile", the subject's median height in rings ring_mm wide round its centre,
                 as JSON text (see radial_profile)
+            floor_calibration: None (as always) or {width, height, degree, coefficients}: the empty
+                floor's fixed shape after a plane fit, in mm, as a polynomial over the cropped image
+                (see parse_floor_calibration). It is subtracted from every scan before the plate plane
+                is fitted, so a part's height no longer depends on where it sits on the floor.
         '''
         if pixel_pitch_mm is None or len(pixel_pitch_mm) != 2 or min(pixel_pitch_mm) <= 0:
             raise ValueError(f"Error : pixel pitch of {pixel_pitch_mm} is not valid, must be [x, y] in mm and above 0")
@@ -72,6 +76,9 @@ class FeatureExtraction():
         self._use_depth_counts(self.configured_depth_counts)
         self.depth_method = parse_depth_method(depth_method)
         self.depth_profile = parse_depth_profile(depth_profile)
+        self.floor_calibration = parse_floor_calibration(floor_calibration)
+        #: the calibration evaluated at every pixel of the cropped image, mm (None = no calibration)
+        self.floor_mesh = None if self.floor_calibration is None else floor_mesh(self.floor_calibration)
         self.height_image = None
         self.binary_image = None
 
@@ -95,6 +102,9 @@ class FeatureExtraction():
         z = image[ys, xs].astype(float64)
         if self.in_counts:
             z = (z - self.depth_zero) * self.mm_per_count   # only the sampled pixels are converted
+        mesh = self.floor_mesh
+        if mesh is not None:
+            z = z - mesh[ys, xs]
         points = column_stack([xs, ys, ones_like(xs)]).astype(float64)
         # the plate is the lowest large surface, so start from the lower half and refine
         plate = z <= median(z)
@@ -113,6 +123,8 @@ class FeatureExtraction():
         def block(top, bottom):
             y = arange(top, bottom)[:, None]
             plane = coefficients[0] * x + coefficients[1] * y + coefficients[2]
+            if mesh is not None:
+                plane = plane + mesh[top:bottom]
             if self.in_counts:
                 heights[top:bottom] = where(valid[top:bottom], image[top:bottom] * scale - (plane + offset), 0)
             else:
@@ -236,6 +248,11 @@ class FeatureExtraction():
         if not valid.any():
             info("INFO : No valid pixels in image")
             return False
+        if self.floor_mesh is not None and self.floor_mesh.shape != single_channel.shape:
+            # a calibration made for another crop would shift the floor shape: measure nothing rather than wrong
+            error(f"Error : floor_calibration is for a {self.floor_mesh.shape[1]} x {self.floor_mesh.shape[0]} image, "
+                  f"this one is {single_channel.shape[1]} x {single_channel.shape[0]}; check region_of_interest. No depth measured")
+            return False
         self.height_image = self._get_plate_heights(single_channel, valid)
 
         subject_hull = self._get_largest_subject(valid)
@@ -320,6 +337,59 @@ def parse_depth_counts(depth_counts) -> dict:
     if depth_counts["mm_per_count"] <= 0:
         raise ValueError(f"Error : image_options.depth_counts.mm_per_count must be above 0, not {depth_counts['mm_per_count']!r}")
     return {key: float(depth_counts[key]) for key in DEPTH_COUNTS_KEYS}
+
+
+FLOOR_CALIBRATION_KEYS = ("width", "height", "degree", "coefficients")
+FLOOR_CALIBRATION_MAX_DEGREE = 8
+
+
+def floor_terms(u: ndarray, v: ndarray, degree: int) -> list:
+    '''the polynomial terms u**i * v**j with i + j <= degree, in the order the coefficients are stored:
+    by total degree, then by falling power of u (1; u, v; u², uv, v²; ...)
+    Args:
+        u, v: pixel x and y scaled to -1..1 over the calibrated image (broadcastable)'''
+    return [u ** (total - j) * v ** j for total in range(degree + 1) for j in range(total + 1)]
+
+
+def floor_term_count(degree: int) -> int:
+    return (degree + 1) * (degree + 2) // 2
+
+
+def parse_floor_calibration(floor_calibration) -> dict:
+    '''image_options.floor_calibration: absent/False = none (as always), or {width, height, degree, coefficients}
+    width, height: the cropped image it was made for, in pixels; degree: of the polynomial; coefficients: one
+    number per floor_terms term, mm. Made from scans of the floor by the floor_calibration tool (orchestrator
+    tools/floor_calibration). Stored references must be re-measured with the same calibration.
+    Returns:
+        None, or the settings with the coefficients as floats'''
+    if floor_calibration is None or floor_calibration is False:
+        return None
+    if not isinstance(floor_calibration, dict) or set(floor_calibration) != set(FLOOR_CALIBRATION_KEYS):
+        raise ValueError(f"Error : image_options.floor_calibration must have exactly the keys {FLOOR_CALIBRATION_KEYS}")
+    for key in ("width", "height"):
+        value = floor_calibration[key]
+        if not isinstance(value, int) or isinstance(value, bool) or value < 2:
+            raise ValueError(f"Error : image_options.floor_calibration.{key} must be a whole number of pixels, 2 or more")
+    degree = floor_calibration["degree"]
+    if not isinstance(degree, int) or isinstance(degree, bool) or not 1 <= degree <= FLOOR_CALIBRATION_MAX_DEGREE:
+        raise ValueError(f"Error : image_options.floor_calibration.degree must be a whole number, 1-{FLOOR_CALIBRATION_MAX_DEGREE}")
+    coefficients = floor_calibration["coefficients"]
+    if not isinstance(coefficients, (list, tuple)) or len(coefficients) != floor_term_count(degree) or any(
+            isinstance(c, bool) or not isinstance(c, (int, float)) for c in coefficients):
+        raise ValueError(f"Error : image_options.floor_calibration.coefficients must be {floor_term_count(degree)} numbers for degree {degree}")
+    return {"width": floor_calibration["width"], "height": floor_calibration["height"], "degree": degree,
+            "coefficients": [float(c) for c in coefficients]}
+
+
+def floor_mesh(calibration: dict) -> ndarray:
+    '''the calibration evaluated at every pixel of the image it was made for, mm, float32'''
+    width, height = calibration["width"], calibration["height"]
+    u = (arange(width, dtype=float64) * (2.0 / (width - 1)) - 1.0)[None, :]
+    v = (arange(height, dtype=float64) * (2.0 / (height - 1)) - 1.0)[:, None]
+    mesh = zeros((height, width), float64)
+    for coefficient, term in zip(calibration["coefficients"], floor_terms(u, v, calibration["degree"])):
+        mesh += coefficient * term
+    return mesh.astype(float32)
 
 
 DEPTH_METHODS = ("top_pixels", "sectors")
