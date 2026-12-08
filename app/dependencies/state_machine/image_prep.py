@@ -25,6 +25,10 @@ class ImagePrepState(State):
             return
 
         depth_counts = self._depth_counts()
+        capture = getattr(self.my_state_machine, "raw_capture", None)
+        if capture is not None:
+            capture.save(image_decoded, self.message.get("message_id") or getattr(self.my_state_machine, "message_id", None),
+                         self.message.get("depth_counts"))
         if depth_counts is False:
             report(self.my_state_machine, "bad depth_counts")
             self._return_idle()

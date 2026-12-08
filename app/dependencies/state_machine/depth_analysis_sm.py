@@ -4,6 +4,7 @@ from dependencies.mqtt.topic import Topic
 from .idle_state import IdleState
 from dependencies.camera_images.receiver import CameraImageReceiver
 from dependencies.feature_functions import FeatureExtraction, parse_depth_counts, parse_depth_method
+from dependencies.raw_capture import parse_save_raw
 from logging import getLogger
 
 logger = getLogger(__name__)
@@ -40,6 +41,10 @@ class DepthAnalysisSM(StateMachine):
         self.extractor = FeatureExtraction(self.pixel_pitch_mm, depth_counts=self.depth_counts, depth_method=self.depth_method,
                                            depth_profile=image_options.get("depth_profile"),
                                            floor_calibration=image_options.get("floor_calibration"))
+        # opt-in: keep every depth image as received (dependencies.raw_capture)
+        self.raw_capture = parse_save_raw(image_options.get("save_raw"))
+        if self.raw_capture is not None:
+            logger.info("Saving every depth image to %s", self.raw_capture.directory)
         self.camera_receiver = None
         if self.camera_format == "new":
             self.camera_receiver = CameraImageReceiver(
