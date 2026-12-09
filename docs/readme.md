@@ -57,9 +57,18 @@ by 0.12-0.25 mm. Costs a few ms per frame.
 This adds a key to the output message: consumers that do not know it ignore it. References need a profile to be compared,
 so a site that turns it on must also add profiles to its stored references (recapture, or compute them from stored depth images).
 
+## Edge check (`image_options.edge_check`)
+Absent or `false` (default): no check, the output is unchanged. `true` or `{margin_px: 5}`: the output also carries
+`outline_at_edge` (true when the subject's outline comes closer than `margin_px` to a side of the cropped image),
+`edge_sides` (the sides it is that close to, of `left`, `top`, `right`, `bottom`) and `edge_margin_px` (its smallest distance
+to a side, px). A plate that runs past the region is cut off there: its perimeter and radius read short and it is searched as a
+smaller plate. In the Churchill 800-item run (7-8 Dec 2026) a cut outline was the first cause of 146 of 236 misses (failure
+analysis of 2026-12-09, story CH-DEP-01). The check only reports; database-service `refuse_cut_outline` decides what to do.
+With the default 5, an outline 4 px from a side is flagged and one 5 px away is not; `margin_px` 0 flags nothing.
+
 
 ## Output
-`{depth, perimeter, radius, depth_method, message_id}` on `send_depth_analysis`, plus `depth_profile` when it is turned on. `depth_method` names how `depth` was taken
+`{depth, perimeter, radius, depth_method, message_id}` on `send_depth_analysis`, plus `depth_profile` and the edge-check keys when they are turned on. `depth_method` names how `depth` was taken
 (`top_pixels` or `sectors`). Stored with each reference (a `depth_method` column in database-service) and searched with
 `{exact: true}`, it stops a search from comparing a depth with a reference measured the other way. Consumers that do not know
 the key ignore it.
