@@ -59,3 +59,7 @@ image_options:
   # depth_profile: also publish depth_profile, the subject's median height in rings ring_mm wide round its
   #   centre, as JSON text (docs/readme.md). Absent / false = not published, as always. true = defaults.
   # depth_profile: {ring_mm: 2.0, min_ring_px: 30}
+  #
+  # edge_check: also publish outline_at_edge, edge_sides and edge_margin_px, saying whether the subject's outline
+  #   comes within margin_px of the region's edge, so was probably cut off (docs/readme.md). Absent / false = off.
+  # edge_check: {margin_px: 5}

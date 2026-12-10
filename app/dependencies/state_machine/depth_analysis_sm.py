@@ -40,7 +40,8 @@ class DepthAnalysisSM(StateMachine):
         # built once, so every measurement setting is checked here at start-up
         self.extractor = FeatureExtraction(self.pixel_pitch_mm, depth_counts=self.depth_counts, depth_method=self.depth_method,
                                            depth_profile=image_options.get("depth_profile"),
-                                           floor_calibration=image_options.get("floor_calibration"))
+                                           floor_calibration=image_options.get("floor_calibration"),
+                                           edge_check=image_options.get("edge_check"))
         # opt-in: keep every depth image as received (dependencies.raw_capture)
         self.raw_capture = parse_save_raw(image_options.get("save_raw"))
         if self.raw_capture is not None:

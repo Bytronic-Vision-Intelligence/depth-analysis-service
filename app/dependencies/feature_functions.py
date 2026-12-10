@@ -34,7 +34,7 @@ from dependencies.label_masks import labels_where
 
 class FeatureExtraction():
     '''a simple class handler for feature extraction and image processing'''
-    def __init__(self, pixel_pitch_mm: list, plate_tolerance_mm: float = 3.0, min_subject_height_mm: float = 5.0, gap_close_px: int = 31, depth_support_px: int = 50, max_glare_fraction: float = 0.2, depth_counts: dict = None, depth_method: dict = None, depth_profile: dict = None, floor_calibration: dict = None):
+    def __init__(self, pixel_pitch_mm: list, plate_tolerance_mm: float = 3.0, min_subject_height_mm: float = 5.0, gap_close_px: int = 31, depth_support_px: int = 50, max_glare_fraction: float = 0.2, depth_counts: dict = None, depth_method: dict = None, depth_profile: dict = None, floor_calibration: dict = None, edge_check: dict = None):
         '''
         Args:
             pixel_pitch_mm: [x, y] size of one image pixel in mm
@@ -76,6 +76,8 @@ class FeatureExtraction():
         self._use_depth_counts(self.configured_depth_counts)
         self.depth_method = parse_depth_method(depth_method)
         self.depth_profile = parse_depth_profile(depth_profile)
+        #: opt-in (story CH-DEP-01): flag an outline that reaches the image's edge, as it was cut off
+        self.edge_check = parse_edge_check(edge_check)
         self.floor_calibration = parse_floor_calibration(floor_calibration)
         #: the calibration evaluated at every pixel of the cropped image, mm (None = no calibration)
         self.floor_mesh = None if self.floor_calibration is None else floor_mesh(self.floor_calibration)
@@ -287,7 +289,26 @@ class FeatureExtraction():
         details["depth_method"] = self.depth_method["type"]
         if self.depth_profile is not None:
             details["depth_profile"] = dumps(self.radial_profile(valid))
+        if self.edge_check is not None:
+            details.update(self.edge_details(subject_hull, single_channel.shape))
         return details
+
+    def edge_details(self, subject_hull: ndarray, shape: tuple) -> dict:
+        '''How close the subject's outline comes to each side of the image (story CH-DEP-01)
+        Args:
+            subject_hull: the subject's convex hull, image pixels
+            shape: the image's (height, width)
+        Returns:
+            outline_at_edge: True when the outline is closer than margin_px to any side, so part of the plate was
+                probably outside the region and its perimeter and radius read short
+            edge_sides: the sides it is closer than margin_px to, of "left", "top", "right", "bottom"
+            edge_margin_px: the outline's smallest distance to a side, px'''
+        points = subject_hull.reshape(-1, 2)
+        height, width = shape[:2]
+        gaps = {"left": int(points[:, 0].min()), "top": int(points[:, 1].min()),
+                "right": int(width - 1 - points[:, 0].max()), "bottom": int(height - 1 - points[:, 1].max())}
+        sides = [side for side, gap in gaps.items() if gap < self.edge_check["margin_px"]]
+        return {"outline_at_edge": bool(sides), "edge_sides": sides, "edge_margin_px": min(gaps.values())}
 
     def radial_profile(self, valid: ndarray) -> list:
         '''the subject's median height above the plate in rings round its centroid, in mm
@@ -416,6 +437,29 @@ def parse_depth_profile(depth_profile) -> dict:
         raise ValueError("Error : image_options.depth_profile.ring_mm must be a number above 0")
     if not isinstance(settings["min_ring_px"], int) or isinstance(settings["min_ring_px"], bool) or settings["min_ring_px"] < 1:
         raise ValueError("Error : image_options.depth_profile.min_ring_px must be a whole number, 1 or more")
+    return settings
+
+
+EDGE_CHECK_DEFAULTS = {"margin_px": 5}
+
+
+def parse_edge_check(edge_check) -> dict:
+    '''image_options.edge_check: absent/False = off (as always), True or {margin_px}; checked at start-up
+    Returns:
+        None, or the settings with defaults filled in'''
+    if edge_check is None or edge_check is False:
+        return None
+    if edge_check is True:
+        edge_check = {}
+    if not isinstance(edge_check, dict):
+        raise ValueError(f"Error : image_options.edge_check must be true or {{margin_px}}, not {edge_check!r}")
+    unknown = set(edge_check) - set(EDGE_CHECK_DEFAULTS)
+    if unknown:
+        raise ValueError(f"Error : image_options.edge_check has unknown keys {sorted(unknown)}")
+    settings = {**EDGE_CHECK_DEFAULTS, **edge_check}
+    margin = settings["margin_px"]
+    if not isinstance(margin, int) or isinstance(margin, bool) or margin < 0:
+        raise ValueError("Error : image_options.edge_check.margin_px must be a whole number, 0 or more")
     return settings
 
 
